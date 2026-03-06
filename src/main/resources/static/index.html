@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AG Grid + Spring Boot + STOMP Demo</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community/styles/ag-grid.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ag-grid-community/styles/ag-theme-quartz.css">
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .toolbar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+        input { padding: 8px; }
+        button { padding: 8px 12px; cursor: pointer; }
+        #grid { height: 500px; width: 100%; }
+    </style>
+</head>
+<body>
+<h2>Live Market Rows (REST + STOMP)</h2>
+<div class="toolbar">
+    <input id="symbol" placeholder="Symbol (e.g. NVDA)" value="NVDA">
+    <input id="price" type="number" step="0.01" placeholder="Price" value="126.22">
+    <input id="volume" type="number" step="1" placeholder="Volume" value="500000">
+    <button id="addRestBtn">Add via REST</button>
+    <button id="addWsBtn">Add via STOMP</button>
+</div>
+<div id="grid" class="ag-theme-quartz"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/ag-grid-community/dist/ag-grid-community.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client/dist/sockjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/stompjs/lib/stomp.min.js"></script>
+<script>
+    const gridOptions = {
+        columnDefs: [
+            { field: 'id', sortable: true, filter: true, width: 100 },
+            { field: 'symbol', sortable: true, filter: true, flex: 1 },
+            { field: 'price', sortable: true, filter: true, flex: 1 },
+            { field: 'volume', sortable: true, filter: true, flex: 1 }
+        ],
+        rowData: [],
+        defaultColDef: { resizable: true }
+    };
+
+    const gridDiv = document.querySelector('#grid');
+    agGrid.createGrid(gridDiv, gridOptions);
+
+    async function loadRows() {
+        const response = await fetch('/api/rows');
+        const rows = await response.json();
+        gridOptions.api.setGridOption('rowData', rows);
+    }
+
+    function collectRow() {
+        return {
+            symbol: document.getElementById('symbol').value,
+            price: Number(document.getElementById('price').value),
+            volume: Number(document.getElementById('volume').value)
+        };
+    }
+
+    async function addViaRest() {
+        await fetch('/api/rows', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(collectRow())
+        });
+    }
+
+    function addViaStomp(stompClient) {
+        stompClient.send('/app/rows.add', {}, JSON.stringify(collectRow()));
+    }
+
+    function upsertRow(event) {
+        if (!event || !event.row) return;
+        const tx = { update: [event.row], add: [event.row] };
+        gridOptions.api.applyTransaction(tx);
+    }
+
+    loadRows();
+
+    const socket = new SockJS('/ws');
+    const stompClient = Stomp.over(socket);
+    stompClient.debug = null;
+    stompClient.connect({}, () => {
+        stompClient.subscribe('/topic/rows', message => {
+            upsertRow(JSON.parse(message.body));
+        });
+    });
+
+    document.getElementById('addRestBtn').addEventListener('click', addViaRest);
+    document.getElementById('addWsBtn').addEventListener('click', () => addViaStomp(stompClient));
+</script>
+</body>
+</html>
